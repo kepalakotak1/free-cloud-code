@@ -1,34 +1,25 @@
-# anyllm.pro — Setup, Promo Code, and Token Budget
+# anyllm.pro: 100M free tokens, and how not to waste them
 
-A practical guide to getting an API key on [anyllm.pro](https://anyllm.pro), activating the signup promo, and calling models from your own client while keeping token spend under control.
+Signing up on [anyllm.pro](https://anyllm.pro) gets you **100 million tokens** as a promo bonus. Type `HAPPY` in the promo field when you register, and the tokens show up on your balance.
 
-> **One person, one account.** A promo code is a one-time signup bonus, not a renewable resource. Creating extra accounts with throwaway emails to re-claim it violates the service terms: balances get zeroed and every linked key is banned.
+That's genuinely a lot — enough to build something real instead of poking at a demo for ten minutes and closing the tab. So this guide is mostly about two things: getting your first request working, and not burning the whole bonus in a week because of some silly loop you left running.
 
----
-
-## What you need
-
-| Item | Notes |
-|---|---|
-| Account on anyllm.pro | One, on an address you actually own |
-| API key | Created in the dashboard |
-| Base URL | From the provider's docs |
-| Model name | Exact ID from the model list |
-| HTTP client | `curl`, Python, or any OpenAI-compatible SDK |
+One thing worth saying out loud, because it's the most common way people lose these accounts: the promo is **one per person**. Registering again with a different inbox to grab it a second time is the fastest way to get the balance wiped and every key on the account killed. You get one shot. Spend it well.
 
 ---
 
-## Step 1 — Account and key
+## Getting a key
 
-1. Sign up at [anyllm.pro](https://anyllm.pro) with your real email address.
-2. Enter the promo code `HAPPY` in the promo/redeem field during signup or in billing settings. If the promotion is active for your region at that moment, the bonus tokens land on your balance **once**.
-3. Open the API keys section and create a key. Copy it — it is shown once.
-4. In the docs, note two values you will reuse everywhere:
-   - **Base URL** — the API endpoint, usually ending in `/v1`;
-   - **Model IDs** — copy them exactly, e.g. `claude-sonnet-4-5`, `gpt-4o-mini`.
-5. Put a spend limit on the account before you make the first call.
+Sign up, enter `HAPPY`, then go to the API keys page and create a key. You'll see it once — copy it somewhere safe right then, because the dashboard won't show it again.
 
-Keep the key in an environment variable, never in a repository.
+While you're in the docs, grab two things you'll need constantly:
+
+- the **base URL** — the endpoint your requests go to, usually something ending in `/v1`
+- the exact **model IDs** — copy them character for character, they're not guessable
+
+Then set a spending cap before your first call. Not because you'll do something dumb, but because a `while True` with a bug in it will do something dumb for you.
+
+Keep the key out of your code:
 
 ```bash
 export ANYLLM_API_KEY="sk-..."
@@ -42,9 +33,9 @@ $env:ANYLLM_BASE_URL = "https://<your-base-url>/v1"
 
 ---
 
-## Step 2 — First request
+## First request
 
-### curl
+The gateway speaks the usual OpenAI-compatible dialect, so anything that talks to OpenAI will talk to it — you just point it somewhere else.
 
 ```bash
 curl "$ANYLLM_BASE_URL/chat/completions" \
@@ -52,14 +43,12 @@ curl "$ANYLLM_BASE_URL/chat/completions" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "<model-id>",
-    "messages": [
-      { "role": "user", "content": "Say hello in five words." }
-    ],
+    "messages": [{ "role": "user", "content": "Say hello in five words." }],
     "max_tokens": 64
   }'
 ```
 
-### Python (OpenAI-compatible SDK)
+Or in Python, if that's more your thing:
 
 ```python
 import os
@@ -76,82 +65,68 @@ resp = client.chat.completions.create(
     max_tokens=64,
 )
 print(resp.choices[0].message.content)
-print(resp.usage)   # prompt / completion / total tokens
+print(resp.usage)  # this is your fuel gauge, watch it
 ```
 
-If the gateway exposes the native Anthropic schema instead of the OpenAI one, the same call uses `POST /messages` with an `x-api-key` header — check which shape your docs specify and do not mix them.
+If you get an answer, you're done with setup. If it errors, the codes are pretty honest about themselves:
+
+- `401` — the key is wrong or has a stray space at the end
+- `403` — the key is disabled, or your region is blocked
+- `404` — you got the path wrong; check `/v1` and the `/chat/completions` suffix
+- `429` — you're going too fast, slow down or ask for a higher tier
+- `insufficient_quota` — the balance is empty
 
 ---
 
-## Step 3 — Verify the wiring
+## Not losing the tokens
 
-| Result | Meaning | Fix |
-|---|---|---|
-| Normal answer | Connected | — |
-| `401` | Key rejected | Re-copy the key, check for a trailing space |
-| `403` | Key disabled or region blocked | Check account status in the dashboard |
-| `404` | Wrong path | Confirm `/v1` and the `/chat/completions` suffix |
-| `422` / `400` | Malformed body | Validate JSON, check the model ID |
-| `429` | Rate limited | Back off, or ask the provider for a higher tier |
-| `insufficient_quota` | Balance empty | Top up |
+This is the part people skip, and then wonder where 40 million tokens went.
 
----
+The bill isn't really about how many messages you send. It's about how much text goes into the model each time — and the entire conversation gets resent on every single request. Ten turns in, you're paying for ten turns every turn. A long chat is expensive in a way that's easy to miss.
 
-## Step 4 — Keep tokens from evaporating
+So:
 
-Billing is driven by prompt size, not by how many messages you send. Every request re-sends the whole conversation.
+**Always set `max_tokens`.** It's the difference between "a sentence" and "a page and a half of enthusiastic preamble".
 
-**Always set `max_tokens`.** Without it, a chatty model can burn a large chunk of balance on one reply.
-
-**Trim history yourself.** Keep the last N turns plus a compact summary:
+**Cut your history down.** You almost never need the whole conversation. Keep the system prompt and the last handful of turns, and summarise the rest:
 
 ```python
 def trim(history, keep=8):
     if len(history) <= keep:
         return history
-    return [history[0]] + history[-keep:]   # keep system prompt + recent turns
+    return [history[0]] + history[-keep:]
 ```
 
-**Use cheap models for cheap work.** Classification, extraction, translation, and formatting rarely need a frontier model. Reserve the expensive ones for reasoning-heavy tasks.
+**Use the cheap model for cheap work.** Sorting, extracting, rewriting, translating — that's not frontier-model work. Save the expensive one for things that actually need thinking.
 
-**Measure before you optimize.** Log `resp.usage` for every call. You cannot reduce a cost you are not tracking.
+**Log `usage` from the start.** You can't fix a number you're not looking at, and it's one line of code.
 
-**Cache what is stable.** If your prompts share a long prefix (style guide, schema, few-shot examples), an explicit prompt-caching feature — where the provider supports it — costs far less than resending it.
+**Send one request with ten items, not ten requests.** Ten calls that each repeat the same instructions cost ten times more than one call that does all ten.
 
-**Batch instead of looping.** One request with ten items is cheaper than ten requests that each repeat the same instructions.
-
----
-
-## Step 5 — Budgeting the promo tokens
-
-The signup bonus is finite. Treat it as a testing budget:
-
-- Split it mentally: exploration, development, demo.
-- Run one representative request, read `usage.total_tokens`, and multiply by your expected volume before you build anything large.
-- Put a hard monthly cap on the account so a runaway script cannot drain the balance overnight.
-- Keep a second, paid top-up route configured so the project does not die the moment the promo is spent.
+**Stop streaming when you've got enough.** If you only need the first part of an answer, cut the connection instead of paying for the rest.
 
 ---
 
-## Step 6 — Security checklist
+## Spending the bonus on purpose
 
-- [ ] Key stored in an environment variable or secret manager, not in source
-- [ ] `.env` listed in `.gitignore`
-- [ ] Key rotated if it ever appeared in a commit, log, or screenshot
-- [ ] Separate keys per project, so one leak is not a total leak
-- [ ] Spend limit configured
-- [ ] No personal or regulated data sent to a third-party gateway unless the terms allow it
+Treat the 100 million like a budget, not a jackpot.
+
+Decide up front roughly how it splits — some for experimenting, most for building the thing you actually came to build, a bit held back for demos. Then do the boring arithmetic once: send one realistic request, look at `usage.total_tokens`, and multiply by how many you expect to make. If the number looks wrong for your budget, you found that out for the price of one call instead of the price of the whole project.
+
+Also, set up a top-up route before the bonus runs out. The worst version of this story is a working product that dies on a Thursday because the free tokens quietly hit zero.
 
 ---
 
-## Before you push this repo
+## Before you push this to GitHub
 
-- Never commit a real key, even in an example. Use `sk-REPLACE_ME`.
-- Note the date of any pricing or promo claim — these change.
-- State clearly that the gateway is a third party and that the model provider's terms may restrict proxying.
+- Never commit a real key, not even "just for a moment" — use `sk-REPLACE_ME`
+- Put `.env` in `.gitignore` before your first commit, not after
+- If a key ever landed in a commit, a log or a screenshot, rotate it
+- Use a separate key per project so one leak isn't your whole balance
+- Mention that the gateway is a third party, and that the model provider's own terms may have opinions about proxying
 
 ---
 
 ## License
 
-MIT — fork it, adapt it to your stack.
+MIT. Fork it, change it, make it yours.
